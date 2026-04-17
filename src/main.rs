@@ -274,90 +274,147 @@ impl FileExplorerApp {
         });
     }
 
+// 1. Метод отрисовки папки (обязательно добавь его, иначе будет ошибка E0599)
+    fn paint_custom_folder(&self, ui: &mut egui::Ui, rect: egui::Rect) {
+        let painter = ui.painter();
+        let folder_color = egui::Color32::from_rgb(246, 183, 60);
+        let f_rect = rect.shrink(5.0);
+        let mut tab_rect = f_rect;
+        tab_rect.max.y = f_rect.min.y + 10.0;
+        tab_rect.max.x = f_rect.min.x + 25.0;
+        painter.rect_filled(tab_rect, 2.0, folder_color);
+        painter.rect_filled(f_rect, 2.0, folder_color);
+    }
+
+    // 2. Исправленная основная сетка
     fn ui_grid(&mut self, ui: &mut egui::Ui) {
-        egui::ScrollArea::vertical().show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("main_grid_scroll").show(ui, |ui| {
             let item_width = 110.0;
-            let item_height = 130.0;
+            let item_height = 140.0;
             let gap = 15.0;
-
-            // 1. Клонирую список файлов, чтобы "отвязаться" от self.state
+        
             let files = self.state.files.clone();
-
-            // Переменная для хранения пути, в который нужно перейти
             let mut next_path = None;
-
+            let mut move_action = None;
+            
+            // ID для хранения пути перетаскиваемого файла в памяти egui
+            let dnd_id = egui::Id::new("dnd_file_path");
+        
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(gap, gap);
-
+            
                 for file in &files {
                     let is_selected = self.state.selected_file == Some(file.path.clone());
-
-                    let (rect, response) = ui.allocate_at_least(egui::vec2(item_width, item_height), egui::Sense::click());
-
-                    let bg_color = if is_selected {
-                        egui::Color32::from_rgba_unmultiplied(61, 174, 233, 40)
+                    let item_id = egui::Id::new(&file.path);
+                
+                    // Слушаем клики и перетаскивания
+                    let (rect, response) = ui.allocate_at_least(egui::vec2(item_width, item_height), egui::Sense::click_and_drag());
+                
+                    // --- 1. НАЧАЛО ПЕРЕНОСА (Drag) ---
+                    if response.drag_started() {
+                        // Сохраняем путь в глобальное хранилище данных egui
+                        ui.ctx().data_mut(|d| d.insert_temp(dnd_id, file.path.clone()));
+                    }
+                
+                    // --- 2. ПРИЕМ ФАЙЛА (Drop) ---
+                    // Проверяем, есть ли что-то в "кармане" данных
+                    let dragged_path: Option<std::path::PathBuf> = ui.ctx().data(|d| d.get_temp(dnd_id));
+                    let is_drop_target = file.is_dir && response.hovered() && dragged_path.is_some();
+                
+                    if is_drop_target && ui.input(|i| i.pointer.any_released()) {
+                        if let Some(from_path) = dragged_path {
+                            if from_path != file.path {
+                                move_action = Some((from_path, file.path.clone()));
+                            }
+                        }
+                        // Очищаем карман после броска
+                        ui.ctx().data_mut(|d| d.remove::<std::path::PathBuf>(dnd_id));
+                    }
+                
+                    // --- 3. ВИЗУАЛ ---
+                    let is_being_dragged = ui.ctx().is_being_dragged(item_id);
+                    let bg_color = if is_drop_target {
+                        egui::Color32::from_rgba_unmultiplied(0, 255, 0, 30) // Зеленый "ховер" на папку
+                    } else if is_selected || is_being_dragged {
+                        egui::Color32::from_rgba_unmultiplied(61, 174, 233, 50)
                     } else if response.hovered() {
                         egui::Color32::from_rgba_unmultiplied(255, 255, 255, 10)
                     } else {
                         egui::Color32::TRANSPARENT
                     };
-
+                
                     ui.painter().rect_filled(rect, 4.0, bg_color);
                     if is_selected {
                         ui.painter().rect_stroke(rect, 4.0, (1.0, egui::Color32::from_rgb(61, 174, 233)));
                     }
-
-                    // контент
-                    let mut content_ui = ui.new_child(egui::UiBuilder::new()
-                        .max_rect(rect)
-                        .layout(egui::Layout::top_down(egui::Align::Center))
-                    );
-
+                
+                    // --- 4. ОТРИСОВКА ИКОНОК ---
+                    let mut content_ui = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                     content_ui.vertical_centered(|ui| {
-                        ui.add_space(8.0);
+                        ui.add_space(10.0);
                         let icon_size = egui::vec2(64.0, 64.0);
                         let (icon_rect, _) = ui.allocate_exact_size(icon_size, egui::Sense::hover());
-
+                        
                         if let Some(tex) = self.thumb_cache.get_or_load(ui.ctx(), &file.path) {
-                            let img = egui::Image::new(&tex).fit_to_exact_size(icon_size);
-                            ui.put(icon_rect, img);
+                            ui.put(icon_rect, egui::Image::new(&tex).fit_to_exact_size(icon_size));
+                        } else if file.is_dir {
+                            // Тот самый метод отрисовки желтой папки
+                            self.paint_custom_folder(ui, icon_rect);
                         } else {
-                            let icon = if file.is_dir { "📂" } else { "📄" };
-                            ui.put(icon_rect, egui::Label::new(egui::RichText::new(icon).size(48.0)));
+                            ui.put(icon_rect, egui::Label::new(egui::RichText::new("📄").size(48.0)));
                         }
-
-                        ui.add_space(4.0);
-
-                        ui.allocate_ui(egui::vec2(item_width - 10.0, 32.0), |ui| {
+                    
+                        ui.add_space(8.0);
+                        ui.allocate_ui(egui::vec2(item_width - 10.0, 35.0), |ui| {
                             ui.centered_and_justified(|ui| {
                                 ui.add(egui::Label::new(egui::RichText::new(&file.name).size(11.0)).truncate().wrap());
                             });
                         });
                     });
-
-                    // Обработка кликов
-                    if response.clicked() { 
-                        self.state.selected_file = Some(file.path.clone()); 
-                    }
-
-                    if response.double_clicked() {
-                        if file.is_dir { 
-                            // 2. Вместо вызова сразу, сохраняем путь
-                            next_path = Some(file.path.clone()); 
-                        } else { 
-                            let _ = opener::open(&file.path); 
+                
+                    // --- 5. ФАНТОМ ПРИ ПЕРЕНОСЕ ---
+                    if is_being_dragged {
+                        if let Some(pointer_pos) = ui.ctx().pointer_interact_pos() {
+                            let painter = ui.ctx().debug_painter();
+                            painter.text(pointer_pos + egui::vec2(15.0, 15.0), egui::Align2::LEFT_TOP, format!("📁 {}", file.name), egui::FontId::proportional(14.0), egui::Color32::WHITE);
                         }
                     }
-                    response.on_hover_text(&file.name);
+                
+                    if response.clicked() { self.state.selected_file = Some(file.path.clone()); }
+                    if response.double_clicked() {
+                        if file.is_dir { next_path = Some(file.path.clone()); } 
+                        else { let _ = opener::open(&file.path); }
+                    }
+                
+                    response.context_menu(|ui| {
+                        if ui.button("🗑 В корзину").clicked() {
+                            let _ = trash::delete(&file.path);
+                            ui.close_menu();
+                        }
+                    });
                 }
             });
-
-            // 3. Выполняю переход ПОСЛЕ того, как UI отрисован и заимствование files закончилось
+        
+            // 6. ПЕРЕМЕЩЕНИЕ ФАЙЛА
+            if let Some((from, to_dir)) = move_action {
+                let mut dest = to_dir;
+                if let Some(fname) = from.file_name() {
+                    dest.push(fname);
+                    if let Ok(_) = std::fs::rename(&from, &dest) {
+                        let current = self.state.current_path.clone();
+                        self.state.navigate_to(current);
+                    }
+                }
+            }
+        
             if let Some(path) = next_path {
                 self.state.navigate_to(path);
             }
         });
     }
+
+
+
 
 // конец
 

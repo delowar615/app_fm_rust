@@ -8,3 +8,4 @@ eframe = "0.29"
 egui = "0.29"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "bmp"] } # Для загрузки картинок# Для получения домашних директорий
 opener = "0.8.4"
+trash = "5.2.5"
