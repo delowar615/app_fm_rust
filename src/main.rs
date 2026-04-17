@@ -7,23 +7,20 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-// --- КОНФИГУРАЦИЯ (ПАМЯТЬ) ---
 #[derive(Serialize, Deserialize, Clone)]
 struct AppConfig {
     icon_size: f32,
 }
 
 impl Default for AppConfig {
-    fn default() -> Self {
-        Self { icon_size: 64.0 } // Дефолтный масштаб
-    }
+    fn default() -> Self { Self { icon_size: 64.0 } }
 }
 
 fn main() -> eframe::Result<()> {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1100.0, 750.0])
-            .with_title("PyExplorer Rust (Scale + Memory)"),
+            .with_title("Dolphin Rust Explorer"),
         ..Default::default()
     };
     eframe::run_native(
@@ -36,18 +33,31 @@ fn main() -> eframe::Result<()> {
     )
 }
 
-// --- ТВОЙ РОДНОЙ КЭШ МИНИАТЮР ---
+// Починили варнинг с лайфтаймом <'_>
+fn get_icon(item: &FileItem) -> egui::ImageSource<'static> {
+    if item.is_dir {
+        return egui::include_image!("../assets/icons/folder.svg");
+    }
+
+    let ext = item.name.split('.').last().unwrap_or("").to_lowercase();
+    match ext.as_str() {
+        "jpg" | "jpeg" | "png" | "gif" | "bmp" | "webp" => egui::include_image!("../assets/icons/image-x-generic.svg"),
+        "mp4" | "mkv" | "avi" | "mov" => egui::include_image!("../assets/icons/video-x-generic.svg"),
+        "mp3" | "wav" | "flac" | "ogg" => egui::include_image!("../assets/icons/audio-x-generic.svg"),
+        "zip" | "rar" | "7z" | "tar" => egui::include_image!("../assets/icons/package-x-generic.svg"),
+        _ => egui::include_image!("../assets/icons/text-x-generic.svg"),
+    }
+}
+
 struct ThumbnailCache {
     textures: Arc<Mutex<HashMap<PathBuf, egui::TextureHandle>>>,
 }
 
 impl ThumbnailCache {
-    fn new() -> Self {
-        Self { textures: Arc::new(Mutex::new(HashMap::new())) }
-    }
+    fn new() -> Self { Self { textures: Arc::new(Mutex::new(HashMap::new())) } }
 
     fn get_or_load(&self, ctx: &egui::Context, path: &Path) -> Option<egui::TextureHandle> {
-        let mut cache = self.textures.lock().unwrap();
+        let cache = self.textures.lock().unwrap();
         if let Some(tex) = cache.get(path) {
             return Some(tex.clone());
         }
@@ -118,9 +128,7 @@ struct FileExplorerApp {
 
 impl FileExplorerApp {
     fn new() -> Self {
-        // Загружаем память (конфиг)
         let config: AppConfig = confy::load("dolphin_rust", "config").unwrap_or_default();
-        
         let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("C:\\"));
         let mut state = AppState {
             current_path: home,
@@ -131,33 +139,22 @@ impl FileExplorerApp {
         state.refresh();
         Self { state, thumb_cache: ThumbnailCache::new(), search_query: String::new(), config }
     }
-
-    fn save_config(&self) {
-        let _ = confy::store("dolphin_rust", "config", &self.config);
-    }
-
-    fn paint_custom_folder(&self, ui: &mut egui::Ui, rect: egui::Rect) {
-        let painter = ui.painter();
-        let folder_color = egui::Color32::from_rgb(246, 183, 60);
-        let f_rect = rect.shrink(rect.width() * 0.15);
-        let mut tab_rect = f_rect;
-        tab_rect.max.y = f_rect.min.y + (f_rect.height() * 0.15);
-        tab_rect.max.x = f_rect.min.x + (f_rect.width() * 0.4);
-        painter.rect_filled(tab_rect, 2.0, folder_color);
-        painter.rect_filled(f_rect, 2.0, folder_color);
-    }
 }
 
 impl eframe::App for FileExplorerApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Drag-In из Windows
+        ctx.set_visuals(egui::Visuals::dark());
+
+        // DRAG-IN: Из Windows в прогу
         ctx.input(|i| {
             if !i.raw.dropped_files.is_empty() {
                 for dropped in i.raw.dropped_files.iter() {
                     if let Some(path) = &dropped.path {
                         let mut dest = self.state.current_path.clone();
-                        dest.push(path.file_name().unwrap());
-                        let _ = fs::copy(path, &dest);
+                        if let Some(name) = path.file_name() {
+                            dest.push(name);
+                            let _ = fs::copy(path, &dest);
+                        }
                     }
                 }
                 self.state.refresh();
@@ -169,23 +166,16 @@ impl eframe::App for FileExplorerApp {
             ui.horizontal(|ui| {
                 if ui.button("⬅").clicked() {
                     if let Some(prev) = self.state.history.pop() {
-                        self.state.current_path = prev;
-                        self.state.refresh();
+                        self.state.current_path = prev; self.state.refresh();
                     }
                 }
                 if ui.button("🔄").clicked() { self.state.refresh(); }
-                
                 ui.separator();
-                
-                // Масштаб миниатюр
                 ui.label("Масштаб:");
-                let old_size = self.config.icon_size;
-                if ui.add(egui::Slider::new(&mut self.config.icon_size, 32.0..=256.0).show_value(false)).changed() {
-                    self.save_config(); // Сохраняем в память при каждом изменении
+                if ui.add(egui::Slider::new(&mut self.config.icon_size, 32.0..=128.0).show_value(false)).changed() {
+                    let _ = confy::store("dolphin_rust", "config", &self.config);
                 }
-
                 ui.separator();
-
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add(egui::TextEdit::singleline(&mut self.search_query).hint_text("🔍 Поиск..."));
                 });
@@ -221,10 +211,10 @@ impl FileExplorerApp {
 
             let icon_size = self.config.icon_size;
             let item_width = icon_size + 40.0;
-            let item_height = icon_size + 70.0;
+            let item_height = icon_size + 60.0;
 
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(15.0, 15.0);
+                ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
                 let filter = self.search_query.to_lowercase();
 
                 for file in &files {
@@ -233,47 +223,44 @@ impl FileExplorerApp {
                     let is_selected = self.state.selected_file.as_ref() == Some(&file.path);
                     let (rect, response) = ui.allocate_at_least(egui::vec2(item_width, item_height), egui::Sense::click_and_drag());
 
+                    // ВНУТРЕННИЙ DND (Drag)
                     if response.drag_started() {
                         ui.ctx().data_mut(|d| d.insert_temp(dnd_id, file.path.clone()));
                     }
 
+                    // ВНУТРЕННИЙ DND (Drop)
                     let dragged_path: Option<PathBuf> = ui.ctx().data(|d| d.get_temp(dnd_id));
                     let is_drop_target = file.is_dir && response.hovered() && dragged_path.is_some();
-
                     if is_drop_target && ui.input(|i| i.pointer.any_released()) {
                         if let Some(from) = dragged_path {
                             if from != file.path { move_action = Some((from, file.path.clone())); }
                         }
-                        ui.ctx().data_mut(|d| d.remove::<PathBuf>(dnd_id));
                     }
 
+                    // ВИЗУАЛ
                     let is_dragging_this = ui.ctx().is_being_dragged(response.id);
                     let fill = if is_drop_target { egui::Color32::from_rgba_unmultiplied(0, 255, 0, 20) }
                                else if is_selected || is_dragging_this { egui::Color32::from_rgba_unmultiplied(61, 174, 233, 40) }
                                else { egui::Color32::TRANSPARENT };
-                    
                     ui.painter().rect_filled(rect, 4.0, fill);
 
                     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
                     child.vertical_centered(|ui| {
-                        ui.add_space(10.0);
+                        ui.add_space(8.0);
                         let (icon_rect, _) = ui.allocate_exact_size(egui::vec2(icon_size, icon_size), egui::Sense::hover());
                         
-                        let mut has_thumb = false;
-                        let ext = file.name.split('.').last().unwrap_or("").to_lowercase();
-                        if ["jpg", "jpeg", "png", "gif", "bmp"].contains(&ext.as_str()) {
-                            if let Some(tex) = self.thumb_cache.get_or_load(ui.ctx(), &file.path) {
-                                ui.put(icon_rect, egui::Image::new(&tex).fit_to_exact_size(egui::vec2(icon_size, icon_size)));
-                                has_thumb = true;
-                            }
+                        let mut thumb_loaded = false;
+                        if !file.is_dir {
+                             if let Some(tex) = self.thumb_cache.get_or_load(ui.ctx(), &file.path) {
+                                 ui.put(icon_rect, egui::Image::new(&tex).fit_to_exact_size(egui::vec2(icon_size, icon_size)));
+                                 thumb_loaded = true;
+                             }
                         }
-
-                        if !has_thumb {
-                            if file.is_dir { self.paint_custom_folder(ui, icon_rect); }
-                            else { ui.put(icon_rect, egui::Label::new(egui::RichText::new("📄").size(icon_size * 0.75))); }
+                        if !thumb_loaded {
+                            ui.put(icon_rect, egui::Image::new(get_icon(file)).fit_to_exact_size(egui::vec2(icon_size, icon_size)));
                         }
                         
-                        ui.add_space(5.0);
+                        ui.add_space(4.0);
                         ui.allocate_ui(egui::vec2(item_width - 10.0, 32.0), |ui| {
                             ui.centered_and_justified(|ui| {
                                 ui.add(egui::Label::new(&file.name).truncate());
@@ -281,6 +268,7 @@ impl FileExplorerApp {
                         });
                     });
 
+                    // ФАНТОМ (летит за мышкой)
                     if is_dragging_this {
                         if let Some(pos) = ui.ctx().pointer_interact_pos() {
                             let painter = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("dnd_ghost")));
@@ -293,14 +281,20 @@ impl FileExplorerApp {
                         if file.is_dir { next_path = Some(file.path.clone()); }
                         else { let _ = opener::open(&file.path); }
                     }
+                    
+                    response.context_menu(|ui| {
+                        if ui.button("🗑 В корзину").clicked() {
+                            let _ = trash::delete(&file.path); self.state.refresh(); ui.close_menu();
+                        }
+                    });
                 }
             });
 
             if let Some((from, to)) = move_action {
                 let mut dest = to; dest.push(from.file_name().unwrap());
-                if fs::rename(&from, &dest).is_ok() { self.state.refresh(); }
+                if let Ok(_) = fs::rename(&from, &dest) { self.state.refresh(); }
             }
             if let Some(p) = next_path { self.state.navigate_to(p); }
         });
     }
-}ck
+}
